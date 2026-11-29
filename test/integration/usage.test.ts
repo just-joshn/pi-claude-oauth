@@ -158,7 +158,7 @@ describe("fetchUsage", () => {
 
 	it("points to /login, which wins over the environment, when the token is rejected", async () => {
 		await expect(fetchUsage("token", { fetch: async () => response({}, 401) })).rejects.toThrow(
-			"Claude rejected this token for usage lookup (HTTP 401). Run /login claude to sign in again or paste a new setup token.",
+			"Claude rejected this token for usage lookup (HTTP 401). Run /login anthropic to sign in again or paste a new setup token.",
 		);
 	});
 

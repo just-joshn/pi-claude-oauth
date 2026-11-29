@@ -2,6 +2,12 @@
 
 This changelog is for people who install the package. It lists, for each version, the changes that reach them, one change per entry. A version with no user-facing changes of its own has no sections; a short note under its heading says so. CI, tests, tooling and other changes that never reach the npm package stay out of it.
 
+## Unreleased
+
+BREAKING CHANGES:
+
+- Claude OAuth now uses Pi's built-in `anthropic` provider. Replace `claude/<id>` selections with `anthropic/<id>`. Run `/login anthropic` to sign in again or import a setup token. Use `ANTHROPIC_OAUTH_TOKEN` for environment-only sign-in. See the [migration guide](README.md#migration-from-the-claude-provider) if you already have a saved Anthropic API key.
+
 ## 0.2.2 (2026-11-27)
 
 No changes to the Pi extension.

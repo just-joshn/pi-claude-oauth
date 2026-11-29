@@ -24,8 +24,8 @@ describe("renderClaudeCard", () => {
 			}),
 		);
 
-		expect(output).toContain("<b>Claude (Pro/Max/Ultra)</b>");
-		expect(output).toContain("<success>Signed in via saved credential</>");
+		expect(output).toContain("<b>Anthropic</b>");
+		expect(output).toContain("<success>Anthropic configured via saved credential</>");
 		expect(output).toContain("<accent>Active model: claude-opus-5-5</>");
 	});
 

@@ -262,7 +262,7 @@ describe("exchangeAuthorizationCode", () => {
 			fetch: async () => json({ error: "invalid_grant" }, 400),
 		});
 		await expect(exchange).rejects.toThrow(
-			"Claude rejected the authorization code (invalid_grant). It may have expired or already been used. Run `/login claude` to try again.",
+			"Claude rejected the authorization code (invalid_grant). It may have expired or already been used. Run `/login anthropic` to try again.",
 		);
 	});
 
@@ -287,7 +287,7 @@ describe("exchangeAuthorizationCode", () => {
 				signal: signal(),
 				fetch: async () => json({ error: { type: "invalid_grant", message: "Refresh token is invalid" } }, 400),
 			}),
-		).rejects.toThrow(/invalid_grant.*\/login claude/s);
+		).rejects.toThrow(/invalid_grant.*\/login anthropic/s);
 	});
 
 	it("survives a non-JSON error body", async () => {
@@ -356,7 +356,7 @@ describe("refreshAccessToken", () => {
 				signal: signal(),
 				fetch: async () => json({ error: "invalid_grant" }, 400),
 			}),
-		).rejects.toThrow("Claude rejected the saved sign-in (invalid_grant). Run `/login claude` to sign in again.");
+		).rejects.toThrow("Claude rejected the saved sign-in (invalid_grant). Run `/login anthropic` to sign in again.");
 	});
 
 	it("redacts submitted secrets that the server echoes in an error", async () => {

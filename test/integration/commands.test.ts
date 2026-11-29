@@ -11,7 +11,6 @@ import {
 	statusCard,
 	usageCard,
 } from "../../src/commands.ts";
-import { claudeModels } from "../../src/models.ts";
 import { ClaudeAuthError } from "../../src/oauth.ts";
 import { parseUsage } from "../../src/usage.ts";
 
@@ -20,11 +19,12 @@ type Command = Parameters<CommandHost["registerCommand"]>[1];
 
 interface CtxOverrides {
 	readonly accessToken?: string | undefined;
+	readonly authHeaders?: Record<string, string>;
 	readonly authError?: Error;
 	readonly model?: CommandContext["model"];
 }
 
-const CATALOG = [...claudeModels().slice(0, 2), ...getBuiltinModels("anthropic").slice(0, 1)];
+const CATALOG = getBuiltinModels("anthropic").slice(0, 2);
 
 function harness() {
 	const cards: CardData[] = [];
@@ -57,7 +57,8 @@ function context(notifications: Notification[], overrides: CtxOverrides = {}): C
 			getProviderAuth: async () => {
 				if (overrides.authError) throw overrides.authError;
 				const apiKey = "accessToken" in overrides ? overrides.accessToken : "sk-ant-oat01-token";
-				return apiKey ? { auth: { apiKey } } : undefined;
+				const headers = overrides.authHeaders;
+				return apiKey || headers ? { auth: { ...(apiKey && { apiKey }), ...(headers && { headers }) } } : undefined;
 			},
 		},
 		model: overrides.model,
@@ -85,10 +86,10 @@ describe("statusCard", () => {
 			1,
 		);
 
-		expect(card.title).toBe("Claude (Pro/Max/Ultra)");
+		expect(card.title).toBe("Anthropic");
 		expect(card.lines.map((line) => line.text)).toEqual([
-			"Signed in via saved credential",
-			"18 Claude (Pro/Max/Ultra) models in the catalog",
+			"Anthropic configured via saved credential",
+			"18 Anthropic models in the catalog",
 			"Active model: claude-opus-5-5",
 		]);
 		expect(card.timestamp).toBe(1);
@@ -96,13 +97,15 @@ describe("statusCard", () => {
 
 	it("tells a signed-out user how to sign in", () => {
 		const card = statusCard({ configured: false, envToken: false, modelCount: 18 });
-		expect(card.lines[0]).toEqual({ text: "Not signed in", tone: "warning" });
-		expect(card.lines.at(-1)?.text).toBe("Run /login claude to sign in with a Claude subscription");
+		expect(card.lines[0]).toEqual({ text: "Anthropic not configured", tone: "warning" });
+		expect(card.lines.at(-1)?.text).toBe("Run /login anthropic to sign in with a Claude subscription");
 	});
 
 	it("explains that the environment token could not be used", () => {
 		const card = statusCard({ configured: false, envToken: true, modelCount: 18 });
-		expect(card.lines.at(-1)?.text).toBe("CLAUDE_CODE_OAUTH_TOKEN is set but Pi could not use it");
+		expect(card.lines.at(-1)?.text).toBe(
+			"CLAUDE_CODE_OAUTH_TOKEN is available for explicit import via /login anthropic",
+		);
 	});
 
 	it("labels a key or command configured in models.json", () => {
@@ -110,14 +113,17 @@ describe("statusCard", () => {
 			(source) => statusCard({ configured: true, source, envToken: false, modelCount: 1 }).lines[0]?.text,
 		);
 
-		expect(headlines).toEqual(["Signed in via models.json key", "Signed in via models.json command"]);
+		expect(headlines).toEqual([
+			"Anthropic configured via models.json key",
+			"Anthropic configured via models.json command",
+		]);
 	});
 });
 
 describe("usageCard", () => {
 	it("turns a report into card lines", () => {
 		const card = usageCard(parseUsage({ five_hour: { utilization: 12 } }), 5);
-		expect(card.title).toBe("Claude (Pro/Max/Ultra) usage");
+		expect(card.title).toBe("Anthropic usage");
 		expect(card.lines).toEqual([{ text: "5-hour window: 12%", tone: "muted" }]);
 		expect(card.timestamp).toBe(5);
 	});
@@ -129,13 +135,15 @@ describe("/claude command", () => {
 		await command.handler("", context(notifications));
 
 		expect(cards).toHaveLength(1);
-		expect(cards[0]?.lines.map((line) => line.text)).toContain("2 Claude (Pro/Max/Ultra) models in the catalog");
+		expect(cards[0]?.lines.map((line) => line.text)).toContain("2 Anthropic models in the catalog");
 	});
 
-	it("shows the active Claude model only when Claude is selected", async () => {
+	it("shows the active model only when Anthropic is selected", async () => {
 		const { cards, notifications, command } = harness();
 		await command.handler("status", context(notifications, { model: getBuiltinModels("anthropic")[0] }));
-		expect(cards[0]?.lines.some((line) => line.text.startsWith("Active model"))).toBe(false);
+		await command.handler("status", context(notifications, { model: getBuiltinModels("openai")[0] }));
+		expect(cards[0]?.lines.some((line) => line.text.startsWith("Active model"))).toBe(true);
+		expect(cards[1]?.lines.some((line) => line.text.startsWith("Active model"))).toBe(false);
 	});
 
 	it("shows usage from the stored token", async () => {
@@ -147,13 +155,25 @@ describe("/claude command", () => {
 		expect(cards[0]?.lines).toEqual([{ text: "5-hour window: 30%", tone: "muted" }]);
 	});
 
+	it.each([
+		["API key", { accessToken: "sk-ant-api03-ordinary" }, /OAuth or setup token/],
+		["raw Bearer", { accessToken: undefined, authHeaders: { Authorization: "Bearer fixture" } }, /No Claude sign-in/],
+	] as const)("rejects a %s credential before usage lookup", async (_name, auth, message) => {
+		const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected usage lookup"));
+		const { cards, notifications, command } = harness();
+		await command.handler("usage", context(notifications, auth));
+		expect(cards).toHaveLength(0);
+		expect(notifications.at(-1)?.message).toMatch(message);
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	it("asks for a sign-in before usage without a token", async () => {
 		const { cards, notifications, command } = harness();
 		await command.handler("usage", context(notifications, { accessToken: undefined }));
 
 		expect(cards).toHaveLength(0);
 		expect(notifications.at(-1)).toEqual({
-			message: "No Claude sign-in found. Run /login claude first.",
+			message: "No Claude sign-in found. Run /login anthropic first.",
 			level: "warning",
 		});
 	});
@@ -208,7 +228,7 @@ describe("/claude command", () => {
 
 		expect(cards).toHaveLength(0);
 		expect(notifications.at(-1)?.level).toBe("error");
-		expect(notifications.at(-1)?.message).toMatch(/\/login claude/);
+		expect(notifications.at(-1)?.message).toMatch(/\/login anthropic/);
 	});
 
 	it("points login and logout at the built-in commands", async () => {
@@ -217,8 +237,8 @@ describe("/claude command", () => {
 		await command.handler("logout", context(notifications));
 
 		expect(notifications.map((entry) => entry.message)).toEqual([
-			"Run /login claude, then choose a Claude sign-in method.",
-			"Run /logout, then choose Claude (Pro/Max/Ultra).",
+			"Run /login anthropic, then choose a Claude sign-in method.",
+			"Run /logout, then choose Anthropic.",
 		]);
 	});
 
@@ -240,7 +260,7 @@ describe("/claude command", () => {
 		await command.handler("status", ctx);
 		await command.handler("usage", ctx);
 
-		expect(cards.map((card) => card.title)).toEqual(["Claude (Pro/Max/Ultra)", "Claude (Pro/Max/Ultra) usage"]);
+		expect(cards.map((card) => card.title)).toEqual(["Anthropic", "Anthropic usage"]);
 		expect(cards[1]?.lines).toEqual([{ text: "5-hour window: 30%", tone: "muted" }]);
 		expect(ctx.ui.notify).not.toHaveBeenCalled();
 		expect(ctx.ui.setStatus).not.toHaveBeenCalled();
@@ -255,14 +275,14 @@ describe("/claude command", () => {
 		await command.handler("login", ctx);
 		await command.handler("logout", ctx);
 		await expect(command.handler("bogus", ctx)).rejects.toThrow('Unknown /claude subcommand "bogus"');
-		await expect(command.handler("usage", ctx)).rejects.toThrow(/\/login claude/);
+		await expect(command.handler("usage", ctx)).rejects.toThrow(/\/login anthropic/);
 		await expect(
 			command.handler("usage", {
 				...context(notifications, { accessToken: undefined }),
 				hasUI: false,
 				ui,
 			}),
-		).rejects.toThrow("No Claude sign-in found. Run /login claude first.");
+		).rejects.toThrow("No Claude sign-in found. Run /login anthropic first.");
 		await expect(
 			command.handler("usage", {
 				...context(notifications, { authError: new Error("refresh failed", { cause: new Error("offline") }) }),

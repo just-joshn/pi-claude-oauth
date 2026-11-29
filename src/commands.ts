@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
-import { CLAUDE_CODE_OAUTH_TOKEN_ENV } from "./credential.ts";
-import { CLAUDE_PROVIDER_ID, CLAUDE_PROVIDER_NAME } from "./models.ts";
+import { CLAUDE_CODE_OAUTH_TOKEN_ENV, parseSetupToken } from "./credential.ts";
 import { isRecord } from "./oauth.ts";
+import { CLAUDE_PROVIDER_ID, CLAUDE_PROVIDER_NAME } from "./provider.ts";
 import { terminalText } from "./terminal-text.ts";
 import { fetchUsage, formatUsage, type UsageReport } from "./usage.ts";
 
@@ -86,7 +86,7 @@ export function statusCard(input: StatusInput, now = Date.now()): CardData {
 	const source = input.source ? SOURCE_LABELS[input.source] : undefined;
 	const lines: CardLine[] = [
 		{
-			text: input.configured ? `Signed in via ${source ?? "Claude OAuth"}` : "Not signed in",
+			text: input.configured ? `Anthropic configured via ${source ?? "credential"}` : "Anthropic not configured",
 			tone: input.configured ? "success" : "warning",
 		},
 		{ text: `${input.modelCount} ${CLAUDE_PROVIDER_NAME} models in the catalog`, tone: "muted" },
@@ -96,7 +96,7 @@ export function statusCard(input: StatusInput, now = Date.now()): CardData {
 	if (!input.configured) {
 		lines.push({
 			text: input.envToken
-				? `${CLAUDE_CODE_OAUTH_TOKEN_ENV} is set but Pi could not use it`
+				? `${CLAUDE_CODE_OAUTH_TOKEN_ENV} is available for explicit import via /login anthropic`
 				: `Run /login ${CLAUDE_PROVIDER_ID} to sign in with a Claude subscription`,
 			tone: "dim",
 		});
@@ -155,7 +155,12 @@ async function showUsage(
 			ui.notify(message, "warning");
 			return;
 		}
-		pi.appendEntry(CLAUDE_CARD_TYPE, usageCard(await fetchUsage(accessToken)));
+		const token = parseSetupToken(accessToken);
+		if (!token)
+			throw new Error(
+				"Claude usage requires an Anthropic OAuth or setup token, not an API key or raw Bearer token.",
+			);
+		pi.appendEntry(CLAUDE_CARD_TYPE, usageCard(await fetchUsage(token)));
 	} catch (error) {
 		const message = describeError(error);
 		if (!ui) throw new Error(message, { cause: error });

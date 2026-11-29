@@ -1,93 +1,92 @@
-import type { ApiKeyAuth, OAuthAuth, OAuthCredential, Provider } from "@earendil-works/pi-ai";
-import { createProvider } from "@earendil-works/pi-ai";
-import { anthropicMessagesApi } from "@earendil-works/pi-ai/compat";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@earendil-works/pi-ai";
+import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 
-import {
-	CLAUDE_CODE_OAUTH_TOKEN_ENV,
-	isSetupTokenCredential,
-	parseSetupToken,
-	setupTokenRefreshError,
-	toOAuthCredential,
-} from "./credential.ts";
-import { BILLING_WARNING, login } from "./login.ts";
-import { CLAUDE_PROVIDER_ID, CLAUDE_PROVIDER_NAME, claudeModels } from "./models.ts";
-import { CLAUDE_TOKEN_PREFIX, ClaudeAuthError, refreshAccessToken } from "./oauth.ts";
+import { isSetupTokenCredential, parseSetupToken, setupTokenRefreshError, toOAuthCredential } from "./credential.ts";
+import { type ClaudeLoginInteraction, login } from "./login.ts";
+import { ClaudeAuthError, refreshAccessToken } from "./oauth.ts";
 
-const ANTHROPIC_API_URL = "https://api.anthropic.com";
+export const CLAUDE_PROVIDER_ID = "anthropic";
+export const CLAUDE_PROVIDER_NAME = "Anthropic";
 
-function claudeOAuth(): OAuthAuth {
-	return {
-		name: CLAUDE_PROVIDER_NAME,
-		isSubscription: true,
-		loginLabel: "Sign in with a Claude subscription",
-		login: (interaction) => login(interaction),
-		async refresh(credential: OAuthCredential, signal: AbortSignal): Promise<OAuthCredential> {
-			if (isSetupTokenCredential(credential)) {
-				throw setupTokenRefreshError();
-			}
-			const token = await refreshAccessToken(credential.refresh, { signal });
-			return toOAuthCredential({ ...token, refresh: token.refresh ?? credential.refresh });
-		},
-		async toAuth(credential: OAuthCredential) {
-			// Pi's Anthropic API sends `sk-ant-oat` keys as Bearer tokens with the OAuth beta and Claude Code headers.
-			if (!isSetupTokenCredential(credential)) {
-				return { apiKey: credential.access };
-			}
-			const token = parseSetupToken(credential.access);
-			if (!token) {
-				throw new ClaudeAuthError(
-					"The saved Claude setup token is malformed. Run /login claude to sign in again or save a valid token from `claude setup-token`.",
-				);
-			}
-			return { apiKey: token };
-		},
-	};
+async function waitForPrompt<T>(signal: AbortSignal, ask: () => Promise<T>): Promise<T> {
+	const { promise: cancelled, reject } = Promise.withResolvers<never>();
+	const onAbort = () => reject(signal.reason);
+	signal.addEventListener("abort", onAbort, { once: true });
+	try {
+		const response = Promise.resolve().then(() => {
+			signal.throwIfAborted();
+			return ask();
+		});
+		const result = await Promise.race([response, cancelled]);
+		signal.throwIfAborted();
+		return result;
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+	}
 }
 
-function claudeEnvToken(): ApiKeyAuth {
+function interactionFor(callbacks: OAuthLoginCallbacks): ClaudeLoginInteraction {
+	const signal = callbacks.signal ?? new AbortController().signal;
 	return {
-		name: `${CLAUDE_CODE_OAUTH_TOKEN_ENV} environment variable`,
-		async login(interaction) {
-			const pasted = await interaction.prompt({
-				type: "secret",
-				message: `${BILLING_WARNING} Paste a token from \`claude setup-token\`:`,
-				placeholder: `${CLAUDE_TOKEN_PREFIX}01-...`,
-				signal: interaction.signal,
-			});
-			const key = parseSetupToken(pasted);
-			if (!key) {
-				throw new ClaudeAuthError(
-					`That is not a single-line ${CLAUDE_TOKEN_PREFIX} token from \`claude setup-token\`.`,
-				);
-			}
-			return { type: "api_key", key };
-		},
-		async resolve({ ctx, credential, signal }) {
-			signal.throwIfAborted();
-			if (credential) {
-				if (!credential.key) {
-					return undefined;
+		signal,
+		async prompt(prompt) {
+			switch (prompt.type) {
+				case "select": {
+					const result = await waitForPrompt(signal, () =>
+						callbacks.onSelect({
+							message: prompt.message,
+							options: prompt.options.map(({ id, label }) => ({ id, label })),
+						}),
+					);
+					if (result === undefined) throw new ClaudeAuthError("Login cancelled");
+					return result;
 				}
-				return {
-					auth: { apiKey: credential.key },
-					...(credential.env && { env: credential.env }),
-					source: "Pi credential",
-				};
+				case "manual_code":
+					return waitForPrompt(prompt.signal, () =>
+						callbacks.onPrompt({ message: prompt.message, placeholder: prompt.placeholder }),
+					);
+				default: {
+					const exhaustive: never = prompt;
+					return exhaustive;
+				}
 			}
-			const token = parseSetupToken(await ctx.env(CLAUDE_CODE_OAUTH_TOKEN_ENV));
-			signal.throwIfAborted();
-			return token ? { auth: { apiKey: token }, source: CLAUDE_CODE_OAUTH_TOKEN_ENV } : undefined;
+		},
+		notify(event) {
+			switch (event.type) {
+				case "auth_url":
+					callbacks.onAuth({ url: event.url, instructions: event.instructions });
+					return;
+				case "progress":
+				case "info":
+					callbacks.onProgress?.(event.message);
+					return;
+				default: {
+					const exhaustive: never = event;
+					return exhaustive;
+				}
+			}
 		},
 	};
 }
 
-export function claudeProvider(): Provider<"anthropic-messages"> {
-	return createProvider({
-		id: CLAUDE_PROVIDER_ID,
-		name: CLAUDE_PROVIDER_NAME,
-		baseUrl: ANTHROPIC_API_URL,
-		auth: { apiKey: claudeEnvToken(), oauth: claudeOAuth() },
-		models: claudeModels(),
-		api: anthropicMessagesApi(),
-	});
+export function claudeOAuth(): NonNullable<ProviderConfig["oauth"]> {
+	return {
+		name: "Claude (Pro/Max/Ultra)",
+		isSubscription: true,
+		login: (callbacks) => login(interactionFor(callbacks)),
+		async refreshToken(credentials: OAuthCredentials, signal: AbortSignal): Promise<OAuthCredentials> {
+			if (isSetupTokenCredential(credentials)) throw setupTokenRefreshError();
+			const token = await refreshAccessToken(credentials.refresh, { signal });
+			return toOAuthCredential({ ...token, refresh: token.refresh ?? credentials.refresh });
+		},
+		getApiKey(credentials) {
+			if (!isSetupTokenCredential(credentials)) return credentials.access;
+			const token = parseSetupToken(credentials.access);
+			if (!token)
+				throw new ClaudeAuthError(
+					"The saved Claude setup token is malformed. Run /login anthropic to sign in again or save a valid token from `claude setup-token`.",
+				);
+			return token;
+		},
+	};
 }

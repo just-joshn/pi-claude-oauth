@@ -38,12 +38,12 @@ export function setupTokenCredential(token: string | undefined, now = Date.now()
 	return { type: "oauth", access, refresh: "", expires: now + SETUP_TOKEN_LIFETIME_MS };
 }
 
-export function isSetupTokenCredential(credential: OAuthCredential): boolean {
+export function isSetupTokenCredential(credential: Pick<OAuthCredential, "refresh">): boolean {
 	return credential.refresh.length === 0;
 }
 
 export function setupTokenRefreshError(): ClaudeAuthError {
 	return new ClaudeAuthError(
-		`This Claude token cannot be refreshed. Set ${CLAUDE_CODE_OAUTH_TOKEN_ENV} to a new setup token, restart Pi and run /login claude to import it.`,
+		`This Claude token cannot be refreshed. Set ${CLAUDE_CODE_OAUTH_TOKEN_ENV} to a new setup token, restart Pi and run /login anthropic to import it.`,
 	);
 }

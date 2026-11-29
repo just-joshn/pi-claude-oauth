@@ -1,4 +1,4 @@
-import type { AuthPrompt, OAuthCredential, ProviderAuthInteraction } from "@earendil-works/pi-ai";
+import type { OAuthCredential } from "@earendil-works/pi-ai";
 
 import { DEFAULT_REDIRECT_URI, type LoopbackServer, startLoopbackServer } from "./callback-server.ts";
 import { CLAUDE_CODE_OAUTH_TOKEN_ENV, setupTokenCredential, toOAuthCredential } from "./credential.ts";
@@ -13,6 +13,20 @@ import {
 	InvalidPasteError,
 	parseAuthorizationInput,
 } from "./oauth.ts";
+
+export type ClaudeLoginPrompt =
+	| { type: "select"; message: string; options: { id: string; label: string; description: string }[] }
+	| { type: "manual_code"; message: string; placeholder: string; signal: AbortSignal };
+
+export type ClaudeLoginNotification =
+	| { type: "auth_url"; url: string; instructions: string }
+	| { type: "progress" | "info"; message: string };
+
+export interface ClaudeLoginInteraction {
+	readonly signal: AbortSignal;
+	prompt(prompt: ClaudeLoginPrompt): Promise<string>;
+	notify(event: ClaudeLoginNotification): void;
+}
 
 export const BILLING_WARNING =
 	"Third-party harness usage is billed per token as extra usage, outside your plan limits.";
@@ -42,11 +56,11 @@ function requireCode(input: string, pending: PendingSignIn): string {
 }
 
 async function promptForCode(
-	interaction: ProviderAuthInteraction,
-	prompt: AuthPrompt,
+	interaction: ClaudeLoginInteraction,
+	prompt: Extract<ClaudeLoginPrompt, { type: "manual_code" }>,
 	pending: PendingSignIn,
 ): Promise<string> {
-	const signal = prompt.signal ?? interaction.signal;
+	const signal = prompt.signal;
 	while (true) {
 		signal.throwIfAborted();
 		const pasted = await interaction.prompt(prompt);
@@ -64,7 +78,7 @@ async function promptForCode(
 }
 
 async function readBrowserCode(
-	interaction: ProviderAuthInteraction,
+	interaction: ClaudeLoginInteraction,
 	server: LoopbackServer | undefined,
 	placeholder: string,
 	pending: PendingSignIn,
@@ -90,7 +104,7 @@ async function readBrowserCode(
 }
 
 async function exchangeCode(
-	interaction: ProviderAuthInteraction,
+	interaction: ClaudeLoginInteraction,
 	dependencies: LoginDependencies,
 	grant: AuthorizationGrant,
 ): Promise<OAuthCredential> {
@@ -106,7 +120,7 @@ async function exchangeCode(
 }
 
 async function loginWithBrowser(
-	interaction: ProviderAuthInteraction,
+	interaction: ClaudeLoginInteraction,
 	dependencies: LoginDependencies,
 ): Promise<OAuthCredential> {
 	const { state, verifier, challenge } = await createAuthorizationSession();
@@ -133,7 +147,7 @@ async function loginWithBrowser(
 }
 
 async function loginWithCopyCode(
-	interaction: ProviderAuthInteraction,
+	interaction: ClaudeLoginInteraction,
 	dependencies: LoginDependencies,
 ): Promise<OAuthCredential> {
 	const { state, verifier, challenge } = await createAuthorizationSession();
@@ -160,7 +174,7 @@ async function loginWithCopyCode(
 }
 
 export async function login(
-	interaction: ProviderAuthInteraction,
+	interaction: ClaudeLoginInteraction,
 	dependencies: LoginDependencies = {},
 ): Promise<OAuthCredential> {
 	const method = await interaction.prompt({

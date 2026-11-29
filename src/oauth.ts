@@ -223,8 +223,8 @@ function describeFailure(status: number, payload: unknown, sent: Record<string, 
 
 	if (code === "invalid_grant") {
 		return sent.grant_type === "authorization_code"
-			? "Claude rejected the authorization code (invalid_grant). It may have expired or already been used. Run `/login claude` to try again."
-			: "Claude rejected the saved sign-in (invalid_grant). Run `/login claude` to sign in again.";
+			? "Claude rejected the authorization code (invalid_grant). It may have expired or already been used. Run `/login anthropic` to try again."
+			: "Claude rejected the saved sign-in (invalid_grant). Run `/login anthropic` to sign in again.";
 	}
 	if (status === 429) {
 		return "Claude is rate limiting sign-in (HTTP 429). Wait a moment and try again.";

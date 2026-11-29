@@ -1,16 +1,10 @@
 # pi-claude-oauth
 
-`pi-claude-oauth` is an extension that lets you use a Claude Pro, Max, or Ultra subscription from [Pi](https://github.com/earendil-works/pi) through Anthropic's OAuth tokens. This README covers installing the extension, signing in, using the `claude` provider, billing, terms, security, and working on the source.
+`pi-claude-oauth` is an extension that lets you use a Claude Pro, Max, or Ultra subscription from [Pi](https://github.com/earendil-works/pi) through Anthropic's OAuth tokens. This README covers installing the extension, signing in, using the `anthropic` provider, billing, terms, security, and working on the source.
 
-## The claude provider
+## The Anthropic provider
 
-The extension registers a native Pi provider named `claude`. The `claude` provider:
-
-- Signs in with OAuth and PKCE.
-- Alternatively accepts a `claude setup-token` token.
-- Refreshes access tokens through Anthropic's token endpoint with Pi's locked, single-flight refresh path.
-- Streams through Pi's built-in Anthropic Messages implementation, so message conversion, tool calls, prompt caching, usage accounting, thinking, cancellation, and retries behave exactly like the built-in `anthropic` provider.
-- Reads a `sk-ant-oat` setup token from `CLAUDE_CODE_OAUTH_TOKEN` when no credential is stored.
+The extension adds its OAuth sign-in and refresh methods to Pi's built-in `anthropic` provider. Pi owns the model catalog and Anthropic Messages transport. API-key requests go directly to that transport. OAuth requests go through Pi's existing OAuth compatibility code before reaching the same transport.
 
 ## Requirements
 
@@ -34,20 +28,20 @@ pi -e npm:pi-claude-oauth
 
 ## Sign in
 
-Run the `/login claude` command:
+Run the `/login anthropic` command:
 
 ```
-/login claude
+/login anthropic
 ```
 
 ### Sign-in options
 
 Pi first asks how to sign in:
 
-| Option                                 | What it does                                                              |
-| -------------------------------------- | ------------------------------------------------------------------------- |
-| **Sign in with a Claude subscription** | Offers three methods, listed under "Claude subscription sign-in methods". |
-| **Sign in with an API key**            | Asks you to paste a `claude setup-token` token and saves it in Pi.        |
+| Option                      | What it does |
+| --------------------------- | ------------ |
+| **Sign in with an account** | Offers the Claude subscription sign-in methods below. |
+| **Sign in with an API key** | Accepts an Anthropic API key or a token from `claude setup-token`. |
 
 ### Claude subscription sign-in methods
 
@@ -57,36 +51,26 @@ Pi first asks how to sign in:
 | Copy code (headless)                | Uses Anthropic's manual redirect. Asks you to paste the `code#state` value that the manual redirect shows. Runs no local server.                                                                         |
 | Import setup token from environment | Saves the `claude setup-token` token from `CLAUDE_CODE_OAUTH_TOKEN`. Pi never asks you to type or paste the token.                                                                                       |
 
-**Sign in with an API key** is Pi's label for this option. For the `claude` provider, it takes a `claude setup-token` token, not an Anthropic API key. To use an Anthropic API key, use Pi's built-in `anthropic` provider.
-
-### Choose a sign-in method
-
-Prefer the **Browser sign-in** method when you sign in interactively.
+Use **Browser sign-in** when you can open a browser on the machine running Pi. Choose **Copy code (headless)** when you cannot use the loopback callback.
 
 ### Sign-in without a browser
 
-For containers, CI, or any environment without a browser, export a setup token before starting Pi:
-
-```bash
-export CLAUDE_CODE_OAUTH_TOKEN="$(claude setup-token)"
-```
-
-Pi uses the exported setup token directly. Alternatively, `/login claude` can save the exported setup token.
+For ambient headless authentication, set Pi's native `ANTHROPIC_OAUTH_TOKEN` before starting Pi. To save a setup token explicitly instead, export `CLAUDE_CODE_OAUTH_TOKEN` and choose **Import setup token from environment** during `/login anthropic`. The legacy variable is not ambient authentication.
 
 ### Credential precedence and setup token expiry
 
-- When a credential is stored, the stored credential wins over the `CLAUDE_CODE_OAUTH_TOKEN` environment variable.
+- Pi resolves stored credentials and native environment authentication. `CLAUDE_CODE_OAUTH_TOKEN` is only used for explicit import.
 - A setup token expires after a year and cannot be refreshed.
 - When a setup token expires, replace it in either of these ways:
-  - Run `/login claude` and paste a new setup token with **Sign in with an API key**.
-  - Export a new setup token, restart Pi, and import it with **Sign in with a Claude subscription** → **Import setup token from environment**.
+  - Run `/login anthropic` and paste a new setup token with **Sign in with an API key**.
+  - Export a new setup token, restart Pi, and import it with **Sign in with an account** → **Import setup token from environment**.
 
-## Use the claude provider
+## Use the Anthropic provider
 
 Example commands:
 
 ```
-/model claude/claude-opus-5-5
+/model anthropic/claude-opus-5-5
 /claude status
 /claude usage
 ```
@@ -102,10 +86,15 @@ Example commands:
 
 ### Claude model catalog
 
-- Model entries reuse the Anthropic catalog built into the installed Pi version.
-- The reused catalog data includes context windows, output limits, thinking levels, compatibility flags, and per-token costs.
-- New Claude models appear when you update Pi.
-- Pi's live pi.dev catalog updates reach the built-in `anthropic` provider only, not the `claude` provider.
+Pi owns the `anthropic` catalog, including live updates. `/claude usage` requires a resolved OAuth or setup token, not an ordinary API key.
+
+## Migration from the `claude` provider
+
+Pi stores one credential per provider. If you already have a saved Anthropic API key and want to keep it, use a separate Pi `--agent-dir` for the subscription before signing in. Installing the upgrade does not change either saved credential.
+
+1. Replace `claude/<id>` model references in your configuration with `anthropic/<id>`.
+2. Run `/login anthropic` to sign in again or import a setup token. The extension does not move the old `claude` credential. For environment-only authentication, replace `CLAUDE_CODE_OAUTH_TOKEN` with `ANTHROPIC_OAUTH_TOKEN`.
+3. If you resume a session that used the old provider, select the model again with `/model anthropic/<id>`. There is no `claude` provider alias.
 
 ## Billing and terms
 
@@ -117,8 +106,7 @@ Example commands:
 
 ### Billing warning
 
-- Pi's built-in billing warning applies only to its `anthropic` provider, not to this extension's `claude` provider.
-- The `/login claude` sign-in prompts show an equivalent warning instead. It states that third-party harness usage is billed per token as extra usage, outside your Claude plan limits.
+- Third-party harness usage is billed per token as extra usage, outside your Claude plan limits. Usage and billing still apply.
 - Manage extra usage at https://claude.ai/settings/usage.
 
 ### Account-level use
@@ -176,7 +164,7 @@ The constants in `src/oauth.ts` mirror Claude Code 2.1.331:
 | [CLI reference](https://code.claude.com/docs/en/cli-reference)                         | `claude setup-token`                                                                                     |
 | [Environment variables](https://code.claude.com/docs/en/env-vars)                      | `CLAUDE_CODE_OAUTH_TOKEN`                                                                                |
 | [GitHub Actions](https://code.claude.com/docs/en/github-actions)                       | Plans whose subscriptions issue these tokens                                                             |
-| Pi extension API: `docs/extensions.md` and `docs/custom-provider.md` in the Pi install | Specifically native `Provider` registration, `OAuthAuth`, `AuthInteraction`, and `registerEntryRenderer` |
+| Pi extension API: `docs/extensions.md` and `docs/custom-provider.md` in the Pi install | Specifically `registerProvider`, OAuth callbacks, and `registerEntryRenderer` |
 
 ## Development
 
@@ -219,12 +207,11 @@ See [how to stage and approve npm releases](https://github.com/just-joshn/pi-cla
 ```
 src/
   index.ts            extension entry: provider, card renderer, /claude command
-  provider.ts         native Pi provider with OAuth and ambient token auth
+  provider.ts         OAuth override for the native Anthropic provider
   login.ts            browser, copy-code, and setup-token login methods
   oauth.ts            endpoints, PKCE, authorize URL, token exchange, refresh
   callback-server.ts  loopback redirect handler
   credential.ts       credential shaping and setup-token rules
-  models.ts           Claude catalog derived from Pi's Anthropic catalog
   usage.ts            /api/oauth/usage lookup and formatting
   commands.ts         /claude status and usage cards
   ui.ts               durable card renderer
