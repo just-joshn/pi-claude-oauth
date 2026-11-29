@@ -1,17 +1,16 @@
 import { ModelsError } from '@earendil-works/pi-ai/models'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
-  type CardData,
-  CLAUDE_CARD_TYPE,
   type CommandContext,
   type CommandHost,
   registerClaudeCommand,
   statusCard,
   usageCard
 } from '../../src/commands.ts'
-import { ClaudeAuthError } from '../../src/oauth.ts'
+import { ClaudeAuthError } from '../../src/http.ts'
+import { type CardData, CLAUDE_CARD_TYPE } from '../../src/ui.ts'
 import { parseUsage } from '../../src/usage.ts'
 
 type Notification = { message: string; level: string }
@@ -74,8 +73,6 @@ function context(notifications: Notification[], overrides: CtxOverrides = {}): C
     }
   }
 }
-
-afterEach(() => vi.restoreAllMocks())
 
 describe('statusCard', () => {
   it('shows the saved sign-in and the active model', () => {
@@ -279,13 +276,19 @@ it('does not call an unavailable UI for hints or usage failures', async () => {
   await command.handler('logout', ctx)
   await expect(command.handler('bogus', ctx)).rejects.toThrow('Unknown /claude subcommand "bogus"')
   await expect(command.handler('usage', ctx)).rejects.toThrow(/\/login anthropic/)
-  await expect(
-    command.handler('usage', {
+  const noSignIn = await command
+    .handler('usage', {
       ...context(notifications, { accessToken: undefined }),
       [HAS_UI]: false,
       ui
     })
-  ).rejects.toThrow('No Claude sign-in found. Run /login anthropic first.')
+    .then(
+      () => undefined,
+      (error: unknown) => error
+    )
+  expect(noSignIn).toBeInstanceOf(Error)
+  expect(noSignIn).toMatchObject({ message: 'No Claude sign-in found. Run /login anthropic first.' })
+  expect(noSignIn).not.toHaveProperty('cause')
   await expect(
     command.handler('usage', {
       ...context(notifications, { authError: new Error('refresh failed', { cause: new Error('offline') }) }),

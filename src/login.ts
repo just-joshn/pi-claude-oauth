@@ -1,34 +1,21 @@
-import type { OAuthCredential } from '@earendil-works/pi-ai'
+import type { OAuthCredential, OAuthLoginCallbacks, OAuthPrompt } from '@earendil-works/pi-ai'
 
 import { DEFAULT_REDIRECT_URI, type LoopbackServer, startLoopbackServer } from './callback-server.ts'
 import { CLAUDE_CODE_OAUTH_TOKEN_ENV, setupTokenCredential, toOauthCredential } from './credential.ts'
+import { ClaudeAuthError, type FetchLike } from './http.ts'
 import {
   type AuthorizationGrant,
   buildAuthorizeUrl,
   CLAUDE_COPY_CODE_REDIRECT_URI,
-  ClaudeAuthError,
   createAuthorizationSession,
   exchangeAuthorizationCode,
-  type FetchLike,
   InvalidPasteError,
   parseAuthorizationInput
 } from './oauth.ts'
 
-export type ClaudeLoginPrompt =
-  | { type: 'select'; message: string; options: { id: string; label: string; description: string }[] }
-  | { type: 'manual_code'; message: string; placeholder: string; signal: AbortSignal }
+export type LoginCallbacks = Pick<OAuthLoginCallbacks, 'onAuth' | 'onPrompt' | 'onProgress' | 'onSelect' | 'signal'>
 
-export type ClaudeLoginNotification =
-  | { type: 'auth_url'; url: string; instructions: string }
-  | { type: 'progress' | 'info'; message: string }
-
-export interface ClaudeLoginInteraction {
-  readonly signal: AbortSignal
-  prompt(prompt: ClaudeLoginPrompt): Promise<string>
-  notify(event: ClaudeLoginNotification): void
-}
-
-export const BILLING_WARNING = 'Third-party harness usage is billed per token as extra usage, outside your plan limits.'
+const BILLING_WARNING = 'Third-party harness usage is billed per token as extra usage, outside your plan limits.'
 
 export interface LoginDependencies {
   readonly fetch?: FetchLike
@@ -38,6 +25,23 @@ export interface LoginDependencies {
 interface PendingSignIn {
   readonly state: string
   readonly signInLink: string
+}
+
+async function waitForPrompt<T>(signal: AbortSignal, ask: () => Promise<T>): Promise<T> {
+  const { promise: cancelled, reject } = Promise.withResolvers<never>()
+  const onAbort = () => reject(signal.reason)
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    const response = Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return ask()
+    })
+    const result = await Promise.race([response, cancelled])
+    signal.throwIfAborted()
+    return result
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
 }
 
 function requireCode(input: string, pending: PendingSignIn): string {
@@ -55,14 +59,14 @@ function requireCode(input: string, pending: PendingSignIn): string {
 }
 
 async function promptForCode(
-  interaction: ClaudeLoginInteraction,
-  prompt: Extract<ClaudeLoginPrompt, { type: 'manual_code' }>,
+  callbacks: LoginCallbacks,
+  prompt: OAuthPrompt,
+  signal: AbortSignal,
   pending: PendingSignIn
 ): Promise<string> {
-  const signal = prompt.signal
   for (;;) {
     signal.throwIfAborted()
-    const pasted = await interaction.prompt(prompt)
+    const pasted = await waitForPrompt(signal, () => callbacks.onPrompt(prompt))
     signal.throwIfAborted()
     if (!pasted.trim()) continue
     try {
@@ -71,26 +75,26 @@ async function promptForCode(
       if (!(error instanceof InvalidPasteError)) {
         throw error
       }
-      interaction.notify({ type: 'info', message: error.message })
+      callbacks.onProgress?.(error.message)
     }
   }
 }
 
 async function readBrowserCode(
-  interaction: ClaudeLoginInteraction,
+  callbacks: LoginCallbacks,
+  signal: AbortSignal,
   server: LoopbackServer | undefined,
   placeholder: string,
   pending: PendingSignIn
 ): Promise<string> {
   const dismissPrompt = new AbortController()
   const pasted = promptForCode(
-    interaction,
+    callbacks,
     {
-      type: 'manual_code',
       message: 'Complete sign-in in the browser, or paste the authorization code or redirect URL here:',
-      placeholder,
-      signal: AbortSignal.any([interaction.signal, dismissPrompt.signal])
+      placeholder
     },
+    AbortSignal.any([signal, dismissPrompt.signal]),
     pending
   )
   if (!server) return pasted
@@ -103,108 +107,93 @@ async function readBrowserCode(
 }
 
 async function exchangeCode(
-  interaction: ClaudeLoginInteraction,
+  callbacks: LoginCallbacks,
+  signal: AbortSignal,
   dependencies: LoginDependencies,
   grant: AuthorizationGrant
 ): Promise<OAuthCredential> {
-  interaction.notify({
-    type: 'progress',
-    message: 'Exchanging the authorization code for tokens...'
-  })
+  callbacks.onProgress?.('Exchanging the authorization code for tokens...')
   const token = await exchangeAuthorizationCode(grant, {
-    signal: interaction.signal,
+    signal,
     fetch: dependencies.fetch
   })
   return toOauthCredential(token)
 }
 
 async function loginWithBrowser(
-  interaction: ClaudeLoginInteraction,
+  callbacks: LoginCallbacks,
+  signal: AbortSignal,
   dependencies: LoginDependencies
 ): Promise<OAuthCredential> {
   const { state, verifier, challenge } = await createAuthorizationSession()
   const startServer = dependencies.startServer ?? startLoopbackServer
-  const server = await startServer({ state, signal: interaction.signal }).catch(() => undefined)
+  const server = await startServer({ state, signal }).catch(() => undefined)
   const redirectUri = server?.redirectUri ?? DEFAULT_REDIRECT_URI
 
   let code: string
   try {
-    if (interaction.signal.aborted) throw new ClaudeAuthError('Claude sign-in was cancelled.')
+    if (signal.aborted) throw new ClaudeAuthError('Claude sign-in was cancelled.')
     const signInLink = buildAuthorizeUrl({ redirectUri, state, challenge })
-    interaction.notify({
-      type: 'auth_url',
+    callbacks.onAuth({
       url: signInLink,
       instructions:
         'Complete sign-in in your browser. If the browser runs on another machine, paste the final redirect URL here.'
     })
 
-    code = await readBrowserCode(interaction, server, redirectUri, { state, signInLink })
+    code = await readBrowserCode(callbacks, signal, server, redirectUri, { state, signInLink })
   } finally {
     server?.close()
   }
-  return exchangeCode(interaction, dependencies, { code, state, verifier, redirectUri })
+  return exchangeCode(callbacks, signal, dependencies, { code, state, verifier, redirectUri })
 }
 
 async function loginWithCopyCode(
-  interaction: ClaudeLoginInteraction,
+  callbacks: LoginCallbacks,
+  signal: AbortSignal,
   dependencies: LoginDependencies
 ): Promise<OAuthCredential> {
   const { state, verifier, challenge } = await createAuthorizationSession()
   const redirectUri = CLAUDE_COPY_CODE_REDIRECT_URI
   const signInLink = buildAuthorizeUrl({ redirectUri, state, challenge })
 
-  interaction.notify({
-    type: 'auth_url',
+  callbacks.onAuth({
     url: signInLink,
     instructions: 'Complete sign-in, then copy the code Anthropic shows and paste it here.'
   })
 
   const code = await promptForCode(
-    interaction,
+    callbacks,
     {
-      type: 'manual_code',
       message: 'Paste the code Anthropic shows after signing in:',
-      placeholder: 'code#state',
-      signal: interaction.signal
+      placeholder: 'code#state'
     },
+    signal,
     { state, signInLink }
   )
-  return exchangeCode(interaction, dependencies, { code, state, verifier, redirectUri })
+  return exchangeCode(callbacks, signal, dependencies, { code, state, verifier, redirectUri })
 }
 
-export async function login(
-  interaction: ClaudeLoginInteraction,
-  dependencies: LoginDependencies = {}
-): Promise<OAuthCredential> {
-  const method = await interaction.prompt({
-    type: 'select',
-    message: `Sign in to Claude. ${BILLING_WARNING}`,
-    options: [
-      {
-        id: 'browser',
-        label: 'Browser sign-in',
-        description: 'Sign in with a Claude Pro, Max, or Ultra account'
-      },
-      {
-        id: 'copy_code',
-        label: 'Copy code (headless)',
-        description: 'Paste the code Anthropic shows; no local callback server'
-      },
-      {
-        id: 'setup_token',
-        label: 'Import setup token from environment',
-        description: `Save the token from ${CLAUDE_CODE_OAUTH_TOKEN_ENV} in Pi`
-      }
-    ]
-  })
+export async function login(callbacks: LoginCallbacks, dependencies: LoginDependencies = {}): Promise<OAuthCredential> {
+  const signal = callbacks.signal ?? new AbortController().signal
+  const method = await waitForPrompt(signal, () =>
+    callbacks.onSelect({
+      message: `Sign in to Claude. ${BILLING_WARNING}`,
+      options: [
+        { id: 'browser', label: 'Browser sign-in' },
+        { id: 'copy_code', label: 'Copy code (headless)' },
+        { id: 'setup_token', label: 'Import setup token from environment' }
+      ]
+    })
+  )
+  if (method === undefined) throw new ClaudeAuthError('Login cancelled')
 
   switch (method) {
     case 'browser':
-      return loginWithBrowser(interaction, dependencies)
+      return loginWithBrowser(callbacks, signal, dependencies)
     case 'copy_code':
-      return loginWithCopyCode(interaction, dependencies)
+      return loginWithCopyCode(callbacks, signal, dependencies)
     case 'setup_token':
-      interaction.signal.throwIfAborted()
+      signal.throwIfAborted()
       return setupTokenCredential(process.env[CLAUDE_CODE_OAUTH_TOKEN_ENV])
     default:
       throw new ClaudeAuthError(`Unknown Claude login method "${method}".`)
