@@ -1,5 +1,5 @@
-import { CLAUDE_OAUTH_BETA, ClaudeAuthError, type FetchLike, fetchJsonWithDeadline, isRecord } from './oauth.ts'
-import { CLAUDE_PROVIDER_ID } from './provider.ts'
+import { ClaudeAuthError, type FetchLike, fetchJsonWithDeadline, isRecord } from './http.ts'
+import { CLAUDE_OAUTH_BETA, CLAUDE_PROVIDER_ID } from './oauth.ts'
 import { terminalText } from './terminal-text.ts'
 
 export const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'

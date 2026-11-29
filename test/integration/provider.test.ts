@@ -1,7 +1,7 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { CLAUDE_CODE_OAUTH_TOKEN_ENV } from '../../src/credential.ts'
-import { ClaudeAuthError } from '../../src/oauth.ts'
+import { ClaudeAuthError } from '../../src/http.ts'
 import { claudeOauth } from '../../src/provider.ts'
 
 const ACCESS_TOKEN = 'access_token'
@@ -9,11 +9,6 @@ const REFRESH_TOKEN = 'refresh_token'
 const EXPIRES_IN = 'expires_in'
 
 const signal = () => new AbortController().signal
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.unstubAllEnvs()
-})
 
 it('imports an explicitly selected setup token', async () => {
   vi.stubEnv(CLAUDE_CODE_OAUTH_TOKEN_ENV, 'sk-ant-oat01-env-fixture')

@@ -7,7 +7,7 @@ import {
   setupTokenRefreshError,
   toOauthCredential
 } from '../../src/credential.ts'
-import { ClaudeAuthError } from '../../src/oauth.ts'
+import { ClaudeAuthError } from '../../src/http.ts'
 
 const ISSUED_AT = 1_000
 const ONE_HOUR_MS = 3_600_000

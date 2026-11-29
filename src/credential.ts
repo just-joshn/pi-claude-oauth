@@ -1,6 +1,7 @@
 import type { OAuthCredential } from '@earendil-works/pi-ai'
 
-import { CLAUDE_TOKEN_PREFIX, ClaudeAuthError, type RefreshableTokenPayload } from './oauth.ts'
+import { ClaudeAuthError } from './http.ts'
+import { CLAUDE_PROVIDER_ID, CLAUDE_TOKEN_PREFIX, type RefreshableTokenPayload } from './oauth.ts'
 
 export const CLAUDE_CODE_OAUTH_TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN'
 
@@ -10,7 +11,7 @@ const SETUP_TOKEN_DAYS = 365
 
 export const SETUP_TOKEN_LIFETIME_MS = SETUP_TOKEN_DAYS * SECONDS_PER_DAY * SECOND_MS
 
-const SETUP_TOKEN_PATTERN = new RegExp(`^${CLAUDE_TOKEN_PREFIX}[A-Za-z0-9_-]+$`)
+const OAUTH_TOKEN_PATTERN = new RegExp(`^${CLAUDE_TOKEN_PREFIX}[A-Za-z0-9_-]+$`)
 
 /** Stores the server's own deadline: Pi refreshes at least five minutes before `expires`. */
 export function toOauthCredential(token: RefreshableTokenPayload, now = Date.now()): OAuthCredential {
@@ -22,9 +23,9 @@ export function toOauthCredential(token: RefreshableTokenPayload, now = Date.now
   }
 }
 
-export function parseSetupToken(value: string | undefined): string | undefined {
+export function parseClaudeOauthToken(value: string | undefined): string | undefined {
   const token = value?.trim()
-  return token !== undefined && SETUP_TOKEN_PATTERN.test(token) ? token : undefined
+  return token !== undefined && OAUTH_TOKEN_PATTERN.test(token) ? token : undefined
 }
 
 export function setupTokenCredential(token: string | undefined, now = Date.now()): OAuthCredential {
@@ -33,7 +34,7 @@ export function setupTokenCredential(token: string | undefined, now = Date.now()
       `Set ${CLAUDE_CODE_OAUTH_TOKEN_ENV} to a token from \`claude setup-token\` before starting Pi.`
     )
   }
-  const access = parseSetupToken(token)
+  const access = parseClaudeOauthToken(token)
   if (!access) {
     throw new ClaudeAuthError(
       `${CLAUDE_CODE_OAUTH_TOKEN_ENV} is set, but it is not a single-line ${CLAUDE_TOKEN_PREFIX} token from \`claude setup-token\`. Fix the value and restart Pi.`
@@ -48,6 +49,6 @@ export function isSetupTokenCredential(credential: Pick<OAuthCredential, 'refres
 
 export function setupTokenRefreshError(): ClaudeAuthError {
   return new ClaudeAuthError(
-    `This Claude token cannot be refreshed. Set ${CLAUDE_CODE_OAUTH_TOKEN_ENV} to a new setup token, restart Pi and run /login anthropic to import it.`
+    `This Claude token cannot be refreshed. Set ${CLAUDE_CODE_OAUTH_TOKEN_ENV} to a new setup token, restart Pi and run /login ${CLAUDE_PROVIDER_ID} to import it.`
   )
 }

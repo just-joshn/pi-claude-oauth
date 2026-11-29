@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
-import { authorizationFailure, ClaudeAuthError } from './oauth.ts'
+import { ClaudeAuthError } from './http.ts'
+import { authorizationFailure } from './oauth.ts'
 
 const PREFERRED_PORT = 53692
 const DEFAULT_PORTS = [PREFERRED_PORT, 0] as const
@@ -116,7 +117,6 @@ async function bindFirstFree(ports: readonly number[]) {
     let port = candidate
     try {
       for (const host of LOOPBACK_HOSTS) {
-        // The localhost redirect has one port, whether the browser connects over IPv4 or IPv6.
         const server = await listen(host, port)
         if (!server) continue
         servers.push(server)

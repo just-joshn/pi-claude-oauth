@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { ClaudeAuthError, fetchJsonWithDeadline } from '../../src/http.ts'
 import {
   buildAuthorizeUrl,
   CLAUDE_AUTHORIZE_URL,
@@ -7,10 +8,8 @@ import {
   CLAUDE_COPY_CODE_REDIRECT_URI,
   CLAUDE_SCOPES,
   CLAUDE_TOKEN_URL,
-  ClaudeAuthError,
   createAuthorizationSession,
   exchangeAuthorizationCode,
-  fetchJsonWithDeadline,
   parseAuthorizationInput,
   parseTokenPayload,
   refreshAccessToken
@@ -131,6 +130,10 @@ it('reads the code#state form Claude shows', () => {
 
 it('reads a query string without a path', () => {
   expect(parseAuthorizationInput('code=abc&state=def')).toEqual({ code: 'abc', state: 'def' })
+  expect(parseAuthorizationInput('code=abc&state=/oauth/authorizex')).toEqual({
+    code: 'abc',
+    state: '/oauth/authorizex'
+  })
 })
 
 it('reads a bare code', () => {

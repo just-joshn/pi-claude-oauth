@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { type FetchLike, refreshAccessToken } from '../../src/oauth.ts'
+import type { FetchLike } from '../../src/http.ts'
+import { refreshAccessToken } from '../../src/oauth.ts'
 import { fetchUsage } from '../../src/usage.ts'
 
 const pendingBody: FetchLike = async (_url, { signal }) =>

@@ -1,12 +1,10 @@
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent'
 
-import { CLAUDE_CODE_OAUTH_TOKEN_ENV, parseSetupToken } from './credential.ts'
-import { isRecord } from './oauth.ts'
-import { CLAUDE_PROVIDER_ID, CLAUDE_PROVIDER_NAME } from './provider.ts'
+import { CLAUDE_CODE_OAUTH_TOKEN_ENV, parseClaudeOauthToken } from './credential.ts'
+import { CLAUDE_PROVIDER_ID, CLAUDE_PROVIDER_NAME } from './oauth.ts'
 import { terminalText } from './terminal-text.ts'
+import { CLAUDE_CARD_TYPE, type CardData, type CardLine } from './ui.ts'
 import { fetchUsage, formatUsage, type UsageReport } from './usage.ts'
-
-export const CLAUDE_CARD_TYPE = 'claude-card'
 
 export interface CommandContext extends Readonly<Pick<ExtensionCommandContext, 'hasUI' | 'model'>> {
   readonly modelRegistry: Pick<
@@ -31,34 +29,6 @@ const SUBCOMMANDS = {
   usage: 'Show subscription usage windows',
   login: 'How to sign in',
   logout: 'How to remove the saved sign-in'
-}
-
-const CARD_TONES = ['accent', 'success', 'warning', 'error', 'dim', 'muted'] as const
-export type CardTone = (typeof CARD_TONES)[number]
-
-interface CardLine {
-  readonly text: string
-  readonly tone?: CardTone
-}
-
-export interface CardData {
-  readonly title: string
-  readonly lines: readonly CardLine[]
-  readonly timestamp: number
-}
-
-export function isRenderableCard(value: unknown): value is Pick<CardData, 'title' | 'lines'> {
-  return (
-    isRecord(value) &&
-    typeof value.title === 'string' &&
-    Array.isArray(value.lines) &&
-    value.lines.every(
-      (line: unknown) =>
-        isRecord(line) &&
-        typeof line.text === 'string' &&
-        (line.tone === undefined || CARD_TONES.some((tone) => tone === line.tone))
-    )
-  )
 }
 
 interface StatusInput {
@@ -96,7 +66,7 @@ export function statusCard(input: StatusInput, now = Date.now()): CardData {
   if (!input.configured) {
     lines.push({
       text: input.envToken
-        ? `${CLAUDE_CODE_OAUTH_TOKEN_ENV} is available for explicit import via /login anthropic`
+        ? `${CLAUDE_CODE_OAUTH_TOKEN_ENV} is available for explicit import via /login ${CLAUDE_PROVIDER_ID}`
         : `Run /login ${CLAUDE_PROVIDER_ID} to sign in with a Claude subscription`,
       tone: 'dim'
     })
@@ -108,7 +78,7 @@ export function statusCard(input: StatusInput, now = Date.now()): CardData {
 export function usageCard(report: UsageReport, now = Date.now()): CardData {
   return {
     title: `${CLAUDE_PROVIDER_NAME} usage`,
-    lines: formatUsage(report).map((text) => ({ text, tone: 'muted' as const })),
+    lines: formatUsage(report).map((text) => ({ text, tone: 'muted' })),
     timestamp: now
   }
 }
@@ -126,6 +96,16 @@ function describeError(error: unknown): string {
   return text
 }
 
+function reportOrThrow(
+  ui: CommandContext['ui'] | undefined,
+  message: string,
+  level: 'warning' | 'error',
+  cause?: unknown
+): void {
+  if (!ui) throw new Error(message, cause !== undefined ? { cause } : undefined)
+  ui.notify(message, level)
+}
+
 function showStatus(pi: CommandHost, ctx: CommandContext): void {
   const status = ctx.modelRegistry.getProviderAuthStatus(CLAUDE_PROVIDER_ID)
   pi.appendEntry(
@@ -140,6 +120,37 @@ function showStatus(pi: CommandHost, ctx: CommandContext): void {
   )
 }
 
+type UsageOutcome =
+  | { readonly ok: true; readonly card: CardData }
+  | { readonly ok: false; readonly level: 'warning' | 'error'; readonly message: string; readonly cause?: unknown }
+
+async function loadUsage(registry: CommandContext['modelRegistry']): Promise<UsageOutcome> {
+  try {
+    // `getApiKeyForProvider` swallows refresh errors and would report "not signed in".
+    const accessToken = (await registry.getProviderAuth(CLAUDE_PROVIDER_ID))?.auth.apiKey
+    if (!accessToken) {
+      return {
+        ok: false,
+        level: 'warning',
+        message: `No Claude sign-in found. Run /login ${CLAUDE_PROVIDER_ID} first.`
+      }
+    }
+
+    const token = parseClaudeOauthToken(accessToken)
+    if (!token) {
+      return {
+        ok: false,
+        level: 'error',
+        message: 'Claude usage requires an Anthropic OAuth or setup token, not an API key or raw Bearer token.'
+      }
+    }
+
+    return { ok: true, card: usageCard(await fetchUsage(token)) }
+  } catch (error) {
+    return { ok: false, level: 'error', message: describeError(error), cause: error }
+  }
+}
+
 async function showUsage(
   pi: CommandHost,
   registry: CommandContext['modelRegistry'],
@@ -147,22 +158,9 @@ async function showUsage(
 ): Promise<void> {
   ui?.setStatus('claude-usage', 'Fetching Claude usage...')
   try {
-    // `getApiKeyForProvider` swallows refresh errors and would report "not signed in".
-    const accessToken = (await registry.getProviderAuth(CLAUDE_PROVIDER_ID))?.auth.apiKey
-    if (!accessToken) {
-      const message = `No Claude sign-in found. Run /login ${CLAUDE_PROVIDER_ID} first.`
-      if (!ui) throw new Error(message)
-      ui.notify(message, 'warning')
-      return
-    }
-    const token = parseSetupToken(accessToken)
-    if (!token)
-      throw new Error('Claude usage requires an Anthropic OAuth or setup token, not an API key or raw Bearer token.')
-    pi.appendEntry(CLAUDE_CARD_TYPE, usageCard(await fetchUsage(token)))
-  } catch (error) {
-    const message = describeError(error)
-    if (!ui) throw new Error(message, { cause: error })
-    ui.notify(message, 'error')
+    const outcome = await loadUsage(registry)
+    if (outcome.ok) pi.appendEntry(CLAUDE_CARD_TYPE, outcome.card)
+    else reportOrThrow(ui, outcome.message, outcome.level, outcome.cause)
   } finally {
     ui?.setStatus('claude-usage', undefined)
   }
@@ -195,11 +193,12 @@ export function registerClaudeCommand(pi: CommandHost): void {
         case 'logout':
           ui?.notify(`Run /logout, then choose ${CLAUDE_PROVIDER_NAME}.`, 'info')
           return
-        default: {
-          const message = `Unknown /claude subcommand "${terminalText(subcommand)}". Use status, usage, login, or logout.`
-          if (!ui) throw new Error(message)
-          ui.notify(message, 'error')
-        }
+        default:
+          reportOrThrow(
+            ui,
+            `Unknown /claude subcommand "${terminalText(subcommand)}". Use status, usage, login, or logout.`,
+            'error'
+          )
       }
     }
   })
