@@ -170,20 +170,21 @@ The constants in `src/oauth.ts` mirror Claude Code 2.1.331:
 
 ### Development tool versions
 
-- Use npm 11.20.0 and a supported Node.js version.
+- Use npm 12.2.3 and a supported Node.js version.
 - Pi loads the TypeScript sources directly, so there is no build step.
-- TypeScript checks the extension, tests, and scripts. It skips dependency declaration-file checks because Pi 1.6 uses JSON imports in those files without NodeNext import attributes.
+- TypeScript checks the extension, tests, and scripts. It skips checks on dependency declarations.
 
 ### Development commands
 
 ```bash
 npm ci --ignore-scripts
 npm run check          # check Biome formatting and lint rules, then typecheck
-npm test               # run the full test suite
-npm run test:watch     # rerun affected tests while editing
+npm test               # run all three projects and enforce coverage thresholds
+npm run test:watch     # rerun affected tests without whole-suite gates
 npm run test:unit      # run tests for individual modules
 npm run test:integration # run tests across extension and host boundaries
-npm run test:coverage  # run the test suite with V8 coverage thresholds
+npm run test:e2e       # drive the Pi CLI against a loopback Anthropic endpoint
+npm run test:coverage  # run the full suite and write reports to coverage/
 npm run bench          # measure offline copy-code sign-in with and without paste retries
 npm run audit          # fail on high or critical dependency advisories
 npm run pack:check     # list the files that would ship

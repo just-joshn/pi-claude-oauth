@@ -1,5 +1,5 @@
-import { stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from 'node:util'
 
 export function terminalText(text: string): string {
-	return stripVTControlCharacters(text).replace(/\p{Cc}/gu, "");
+  return stripVTControlCharacters(text).replace(/\p{Cc}/gu, '')
 }

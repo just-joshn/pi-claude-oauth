@@ -2,7 +2,7 @@
 
 This changelog is for people who install the package. It lists, for each version, the changes that reach them, one change per entry. A version with no user-facing changes of its own has no sections; a short note under its heading says so. CI, tests, tooling and other changes that never reach the npm package stay out of it.
 
-## Unreleased
+## 0.3.0
 
 BREAKING CHANGES:
 
