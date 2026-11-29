@@ -2,6 +2,13 @@
 
 This changelog is for people who install the package. It lists, for each version, the changes that reach them, one change per entry. A version with no user-facing changes of its own has no sections; a short note under its heading says so. CI, tests, tooling and other changes that never reach the npm package stay out of it.
 
+## 0.3.1 (2026-11-29)
+
+FIXED:
+
+- Headless `/claude usage` no longer wraps missing-sign-in or invalid-token errors inside a duplicate `cause`.
+- Pasted query-only sign-in results whose `state` contains `/oauth/authorize` are no longer misclassified as the sign-in link.
+
 ## 0.3.0
 
 BREAKING CHANGES:
