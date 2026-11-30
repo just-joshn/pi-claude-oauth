@@ -55,7 +55,9 @@ function isVersion(value: unknown): value is string {
   return prerelease === undefined || !prerelease.split('.').some((identifier) => /^0[0-9]+$/.test(identifier))
 }
 
-export function missingReleases(registry: unknown, releases: unknown): { versions: string[]; latest: string } {
+export function missingReleases(view: unknown, releases: unknown): { versions: string[]; latest: string } {
+  const [registry, ...others] = array(view)
+  invariant.ok(registry && others.length === 0, 'npm must report exactly one version')
   const latest = field(registry, 'dist-tags.latest')
   invariant.ok(isVersion(latest), 'npm must report a valid latest tag')
   const registryVersions = array(field(registry, 'versions'))
