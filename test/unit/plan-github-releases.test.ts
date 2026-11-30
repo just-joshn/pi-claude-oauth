@@ -13,6 +13,10 @@ const certificate = new X509Certificate(
   readFileSync(new URL('../fixtures/npm-release-certificate.txt', import.meta.url))
 )
 
+function npmView(latest: string, versions: unknown[]) {
+  return [{ 'dist-tags.latest': latest, versions }]
+}
+
 function npmAudit(version = '0.2.1', uri = source, gitCommit = commit) {
   const resolvedDependencies = [{ uri, digest: { gitCommit } }]
   const payload = Buffer.from(
@@ -43,33 +47,28 @@ function npmAudit(version = '0.2.1', uri = source, gitCommit = commit) {
 }
 
 it('plans approved stable releases missing from GitHub, oldest first', () => {
-  const registry = {
-    'dist-tags.latest': '0.10.0',
-    versions: ['0.10.0', '0.0.0-stage', '0.1.0', '0.2.2', '1.0.0-beta', '0.2.1', '0.2.2']
-  }
+  const registry = npmView('0.10.0', ['0.10.0', '0.0.0-stage', '0.1.0', '0.2.2', '1.0.0-beta', '0.2.1', '0.2.2'])
   const releases = [[{ [TAG_NAME]: 'v0.2.1', draft: false }], [{ [TAG_NAME]: 'v0.10.0', draft: true }]]
   expect(missingReleases(registry, releases)).toEqual({ latest: '0.10.0', versions: ['0.2.2', '0.10.0'] })
 })
 
 it('keeps the next sync a no-op when the release exists', () => {
   expect(
-    missingReleases({ 'dist-tags.latest': '0.2.1', versions: ['0.1.0', '0.2.1'] }, [
-      [{ [TAG_NAME]: 'v0.2.1', draft: false }]
-    ]).versions
+    missingReleases(npmView('0.2.1', ['0.1.0', '0.2.1']), [[{ [TAG_NAME]: 'v0.2.1', draft: false }]]).versions
   ).toEqual([])
 })
 
 it('accepts valid prerelease and build identifiers without planning them', () => {
   const latest = '0.2.2-0.19.01beta.alpha-beta+001.build'
   const versions = ['0.2.1', '0.2.2+01', latest]
-  expect(missingReleases({ 'dist-tags.latest': latest, versions }, [[]])).toEqual({
+  expect(missingReleases(npmView(latest, versions), [[]])).toEqual({
     latest,
     versions: ['0.2.1']
   })
 })
 
 it('rejects malformed registry and GitHub release data', () => {
-  const registry = { 'dist-tags.latest': '0.2.1', versions: ['0.2.1'] }
+  const registry = npmView('0.2.1', ['0.2.1'])
   for (const versions of [
     ['0.2.1', null],
     ['0.2.1', 'not-a-version'],
@@ -79,10 +78,14 @@ it('rejects malformed registry and GitHub release data', () => {
     ['0.2.1', '0.2.2-beta..1'],
     ['0.2.1', '0.2.2+build..1']
   ]) {
-    expect(() => missingReleases({ ...registry, versions }, [[]])).toThrow()
+    expect(() => missingReleases(npmView('0.2.1', versions), [[]])).toThrow()
   }
-  expect(() => missingReleases({ ...registry, 'dist-tags.latest': 'bad' }, [[]])).toThrow()
-  expect(() => missingReleases({ ...registry, 'dist-tags.latest': '0.3.0' }, [[]])).toThrow()
+  expect(() => missingReleases(npmView('bad', ['0.2.1']), [[]])).toThrow()
+  expect(() => missingReleases(npmView('0.3.0', ['0.2.1']), [[]])).toThrow()
+  const [entry] = registry
+  for (const view of [entry, [], [entry, entry]]) {
+    expect(() => missingReleases(view, [[]])).toThrow()
+  }
   for (const releases of [null, [{}], [[{}]], [[{ [TAG_NAME]: 'v0.2.1' }]], [[{ draft: false }]]]) {
     expect(() => missingReleases(registry, releases)).toThrow()
   }
