@@ -41,7 +41,7 @@
     "verify": "npm run check && npm run test:coverage && npm run audit && npm run pack:check && npm run test:package"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
